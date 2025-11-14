@@ -1,0 +1,278 @@
+
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Snake — Ultimate Edition</title>
+<style>
+:root{--bg:#0f1724;--panel:#0b1220;--accent:#16a34a;--muted:#94a3b8;--danger:#ef4444}
+html,body{height:100%;margin:0;font-family:Inter,system-ui,-apple-system,Segoe UI,Roboto,'Helvetica Neue',Arial}
+body{display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,#071024 0%, #081226 100%);color:#e6eef8}
+.wrap{width:860px;max-width:95%;display:grid;grid-template-columns:1fr 260px;gap:20px;align-items:start}
+.game-card{background:rgba(255,255,255,0.03);border-radius:12px;padding:16px;box-shadow:0 6px 30px rgba(2,6,23,0.6)}
+canvas{display:block;background:linear-gradient(180deg,#071826,#092233);border-radius:10px;border:4px solid rgba(255,255,255,0.04);width:100%;height:auto;touch-action:none}
+.sidebar{background:var(--panel);padding:14px;border-radius:12px}
+h1{font-size:18px;margin:0 0 10px}
+p.small{margin:6px 0;color:var(--muted);font-size:13px}
+.stats{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.stat{background:rgba(255,255,255,0.02);padding:8px 10px;border-radius:8px;min-width:86px;text-align:center}
+button{border:0;padding:10px 12px;border-radius:8px;background:rgba(255,255,255,0.04);color:inherit;cursor:pointer}
+button.primary{background:linear-gradient(90deg,var(--accent),#059669);box-shadow:0 8px 20px rgba(8,120,60,0.18)}
+.touch-controls{display:grid;grid-template-columns:60px 60px 60px;gap:6px;margin-top:12px;justify-content:center}
+.touch-btn{background:rgba(255,255,255,0.07);padding:14px;border-radius:10px;text-align:center;font-weight:700;user-select:none}
+.selector{margin-top:10px}
+.selector select{padding:6px;border-radius:6px;background:#101b33;color:white;border:1px solid #233}
+.footer{margin-top:12px;color:var(--muted);font-size:13px}
+@media (min-width: 768px) {
+    body {
+        padding-top: 80px !important; /* increase or decrease as you like */
+    }
+}
+
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="game-card">
+    <h1>Snake — Ultimate Edition</h1>
+    <p class="small">Includes: sound (WebAudio), skins, particles, difficulty modes, touch controls, wrap-around, high-score saving.</p>
+    <canvas id="game" width="600" height="400" tabindex="0"></canvas>
+
+    <div style="display:flex;gap:8px;margin-top:10px;">
+      <button id="startBtn" class="primary">Start</button>
+      <button id="pauseBtn">Pause</button>
+      <button id="resetBtn">Reset</button>
+    </div>
+
+    <div class="selector">
+      <p class="small">Snake Skin:</p>
+      <select id="skin">
+        <option value="classic">Classic</option>
+        <option value="neon">Neon</option>
+        <option value="fire">Fire</option>
+        <option value="ice">Ice</option>
+      </select>
+    </div>
+
+    <div class="selector">
+      <p class="small">Difficulty:</p>
+      <select id="difficulty">
+        <option value="normal">Normal</option>
+        <option value="fast">Fast</option>
+        <option value="insane">Insane</option>
+      </select>
+    </div>
+
+    <div class="touch-controls">
+      <div></div><div class="touch-btn" data-dir="up">▲</div><div></div>
+      <div class="touch-btn" data-dir="left">◀</div><div></div><div class="touch-btn" data-dir="right">▶</div>
+      <div></div><div class="touch-btn" data-dir="down">▼</div><div></div>
+    </div>
+
+    <p class="footer">Controls: W/A/S/D or arrows. Space to pause/resume. On mobile use touch buttons or swipe on canvas.</p>
+  </div>
+
+  <div class="sidebar">
+    <h1>Stats</h1>
+    <div class="stats">
+      <div class="stat">Score<br><strong id="score">0</strong></div>
+      <div class="stat">High<br><strong id="high">0</strong></div>
+      <div class="stat">Level<br><strong id="level">1</strong></div>
+      <div class="stat">Speed<br><strong id="speed">6</strong></div>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const TILE = 20;
+  const COLS = Math.floor(canvas.width / TILE);
+  const ROWS = Math.floor(canvas.height / TILE);
+
+  // Game state
+  let snake = [];
+  let dir = {x:1,y:0};
+  let nextDir = {x:1,y:0};
+  let food = null;
+  let particles = [];
+
+  let score = 0;
+  let high = Number(localStorage.getItem('snakeHighScore') || 0);
+  let speed = 6;
+  let level = 1;
+
+  let running = false;
+  let paused = false;
+  let gameOver = false;
+  let lastTick = 0;
+
+  // UI
+  const scoreEl = document.getElementById('score');
+  const highEl = document.getElementById('high');
+  const levelEl = document.getElementById('level');
+  const speedEl = document.getElementById('speed');
+  const startBtn = document.getElementById('startBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const resetBtn = document.getElementById('resetBtn');
+  const skinSel = document.getElementById('skin');
+  const diffSel = document.getElementById('difficulty');
+
+  // WebAudio simple tones
+  const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  function playTone(freq, time=0.05, type='sine'){
+    try{
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = type; o.frequency.value = freq;
+      o.connect(g); g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.001, audioCtx.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.12, audioCtx.currentTime + 0.01);
+      o.start();
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + time);
+      o.stop(audioCtx.currentTime + time + 0.02);
+    }catch(e){/* audio context may be blocked until user gesture */}
+  }
+
+  function playEat(){ playTone(880,0.08,'triangle'); }
+  function playDie(){ playTone(110,0.3,'sawtooth'); }
+
+  function spawnFood(){
+    let x,y,tries=0;
+    do{ x = Math.floor(Math.random()*COLS); y = Math.floor(Math.random()*ROWS); tries++; }
+    while(snake.some(s=>s.x===x&&s.y===y) && tries < 1000);
+    food = {x,y};
+  }
+
+  function addParticles(cellX, cellY, color){
+    for(let i=0;i<10;i++){
+      particles.push({
+        x: cellX * TILE + TILE/2 + (Math.random()-0.5)*TILE,
+        y: cellY * TILE + TILE/2 + (Math.random()-0.5)*TILE,
+        dx: (Math.random()*2-1)*1.6,
+        dy: (Math.random()*2-1)*1.6,
+        life: 30 + Math.floor(Math.random()*20),
+        color
+      });
+    }
+  }
+
+  function resetGame(){
+    snake = [ {x: Math.floor(COLS/2), y: Math.floor(ROWS/2)} ];
+    dir = {x:1,y:0}; nextDir = {...dir};
+    spawnFood();
+    particles = [];
+    score = 0; level = 1; speed = difficultyToSpeed(diffSel.value);
+    running = false; paused = false; gameOver = false;
+    updateStats(); draw();
+  }
+
+  function startGame(){
+    if(gameOver) resetGame();
+    running = true; paused = false; lastTick = performance.now();
+    // resume audio context on first user gesture
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    requestAnimationFrame(loop);
+  }
+
+  function pauseGame(){ if(!running) return; paused = !paused; pauseBtn.textContent = paused ? 'Resume' : 'Pause'; if(!paused){ lastTick = performance.now(); requestAnimationFrame(loop); } }
+
+  function endGame(){ gameOver = true; running = false; paused = false; pauseBtn.textContent = 'Pause'; playDie(); if(score > high){ high = score; localStorage.setItem('snakeHighScore', high); } updateStats(); draw(); ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0,0,canvas.width,canvas.height); ctx.fillStyle = '#fff'; ctx.font = '28px system-ui'; ctx.textAlign = 'center'; ctx.fillText('Game Over', canvas.width/2, canvas.height/2 - 8); ctx.font = '14px system-ui'; ctx.fillText('Press Start or Reset', canvas.width/2, canvas.height/2 + 18); }
+
+  function updateStats(){ scoreEl.textContent = score; highEl.textContent = high; levelEl.textContent = level; speedEl.textContent = speed; }
+
+  function difficultyToSpeed(d){ if(d === 'normal') return 6; if(d === 'fast') return 9; if(d === 'insane') return 13; return 6; }
+
+  function tick(){
+    if(nextDir.x !== -dir.x || nextDir.y !== -dir.y) dir = {...nextDir};
+    let head = { x: snake[0].x + dir.x, y: snake[0].y + dir.y };
+    // wrap-around
+    if(head.x < 0) head.x = COLS - 1;
+    if(head.x >= COLS) head.x = 0;
+    if(head.y < 0) head.y = ROWS - 1;
+    if(head.y >= ROWS) head.y = 0;
+    if(snake.some(s => s.x === head.x && s.y === head.y)) return endGame();
+    snake.unshift(head);
+    if(food && head.x === food.x && head.y === food.y){
+      score += 10; playEat(); addParticles(head.x, head.y, '#9bffb2');
+      level = Math.floor(score / 50) + 1;
+      speed = Math.min(25, difficultyToSpeed(diffSel.value) + level - 1);
+      spawnFood();
+    } else {
+      snake.pop();
+    }
+    updateStats();
+  }
+
+  function drawTile(col, row, color, pad=1){ ctx.fillStyle = color; ctx.fillRect(col * TILE + pad, row * TILE + pad, TILE - pad*2, TILE - pad*2); }
+
+  function draw(){
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillStyle = '#051426'; ctx.fillRect(0,0,canvas.width,canvas.height);
+    // draw food
+    if(food) drawTile(food.x, food.y, '#16a34a');
+    // draw snake
+    for(let i=0;i<snake.length;i++){
+      const seg = snake[i];
+      let color = '#34d399';
+      const skin = skinSel.value;
+      if(skin === 'classic'){ color = i===0 ? '#a7f3d0' : '#34d399'; }
+      else if(skin === 'neon'){ color = i===0 ? '#aff' : (i%2? '#0ff' : '#0bb'); }
+      else if(skin === 'fire'){ color = i===0 ? '#ffd37a' : '#ff6a00'; }
+      else if(skin === 'ice'){ color = i===0 ? '#bff' : '#44d'; }
+      drawTile(seg.x, seg.y, color);
+    }
+    // particles
+    for(let i = particles.length - 1; i >= 0; i--){
+      const p = particles[i];
+      ctx.fillStyle = p.color; ctx.fillRect(p.x, p.y, 3, 3);
+    }
+  }
+
+  function updateParticles(){
+    for(let i = particles.length - 1; i >= 0; i--){
+      const p = particles[i]; p.x += p.dx; p.y += p.dy; p.life--; if(p.life <= 0) particles.splice(i,1);
+    }
+  }
+
+  function loop(now){ if(!running || paused || gameOver) return; const interval = 1000 / speed; if(now - lastTick >= interval){ lastTick = now; tick(); updateParticles(); draw(); } requestAnimationFrame(loop); }
+
+  // Input handlers
+  function onKey(e){ const k = e.key.toLowerCase(); if(k === 'w' || e.key === 'arrowup') nextDir = {x:0,y:-1}; if(k === 's' || e.key === 'arrowdown') nextDir = {x:0,y:1}; if(k === 'a' || e.key === 'arrowleft') nextDir = {x:-1,y:0}; if(k === 'd' || e.key === 'arrowright') nextDir = {x:1,y:0}; if(e.code === 'Space'){ e.preventDefault(); if(!running) startGame(); else pauseGame(); } }
+  window.addEventListener('keydown', onKey);
+
+  // Touch buttons
+  document.querySelectorAll('.touch-btn').forEach(btn => {
+    btn.addEventListener('touchstart', (ev) => { ev.preventDefault(); const d = btn.dataset.dir; if(d === 'up') nextDir = {x:0,y:-1}; if(d === 'down') nextDir = {x:0,y:1}; if(d === 'left') nextDir = {x:-1,y:0}; if(d === 'right') nextDir = {x:1,y:0}; });
+  });
+
+  // Swipe on canvas for mobile
+  let touchStart = null;
+  canvas.addEventListener('touchstart', e => { if(e.touches.length === 1){ const t = e.touches[0]; touchStart = {x: t.clientX, y: t.clientY}; } }, {passive:false});
+  canvas.addEventListener('touchmove', e => { if(!touchStart) return; const t = e.touches[0]; const dx = t.clientX - touchStart.x; const dy = t.clientY - touchStart.y; if(Math.hypot(dx,dy) > 30){ if(Math.abs(dx) > Math.abs(dy)){ if(dx > 0) nextDir = {x:1,y:0}; else nextDir = {x:-1,y:0}; } else { if(dy > 0) nextDir = {x:0,y:1}; else nextDir = {x:0,y:-1}; } touchStart = null; } }, {passive:false});
+  canvas.addEventListener('touchend', ()=> touchStart = null);
+
+  // Buttons
+  startBtn.addEventListener('click', startGame);
+  pauseBtn.addEventListener('click', pauseGame);
+  resetBtn.addEventListener('click', resetGame);
+
+  // selectors
+  skinSel.addEventListener('change', () => draw());
+  diffSel.addEventListener('change', () => { speed = difficultyToSpeed(diffSel.value); updateStats(); });
+
+  // Focus canvas to receive keyboard on click
+  canvas.addEventListener('click', () => canvas.focus());
+
+  // Initialize
+  resetGame();
+
+  // Accessibility: resize handling
+  window.addEventListener('resize', () => { /* could adapt canvas scale here */ });
+})();
+
+</script>
+</body>
+</html>
